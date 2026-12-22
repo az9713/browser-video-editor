@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ExportDialog, resolutionSize, type ExportChoice } from './components/ExportDialog'
-import { filesToAssets, MediaBin } from './components/MediaBin'
+import { ExportDialog } from './components/ExportDialog'
+import { MediaBin } from './components/MediaBin'
 import { Inspector } from './components/Inspector'
 import { PreviewMonitor } from './components/PreviewMonitor'
 import { Timeline } from './components/Timeline'
@@ -10,7 +10,9 @@ import { exportProjectMp4 } from './engine/exportMp4'
 import { MediaPool } from './engine/mediaPool'
 import { generateSampleAudio, generateSampleVideo } from './engine/sampleMedia'
 import { pixelDelta } from './lib/color'
+import { resolutionSize, type ExportChoice } from './lib/exportSettings'
 import { uid } from './lib/ids'
+import { filesToAssets } from './lib/importMedia'
 import { probeMediaFile } from './lib/probeMedia'
 import { createMediaClip, createTextClip } from './lib/timeline'
 import { useEditor } from './store'
@@ -245,6 +247,10 @@ export default function App() {
 
   const runExport = async (choice: ExportChoice) => {
     if (!exportHostRef.current) return
+    if (useEditor.getState().clips.length === 0) {
+      useEditor.getState().setStatus('Add at least one clip to the timeline before exporting.')
+      throw new Error('Add at least one clip to the timeline before exporting.')
+    }
     setExportBusy(true)
     setExportProgress(0)
     try {
@@ -345,6 +351,7 @@ export default function App() {
         busy={exportBusy}
         progress={exportProgress}
         phase={exportPhase}
+        clipCount={clips.length}
         onClose={() => setExportOpen(false)}
         onExport={async (choice) => {
           await runExport(choice)

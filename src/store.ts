@@ -5,6 +5,8 @@ import {
   createMediaClip,
   createTextClip,
   defaultTracks,
+  isClipTrackLocked,
+  isTrackLocked,
   moveClip,
   nextTrackName,
   projectDuration,
@@ -149,7 +151,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   placeMedia: (mediaId, trackId, start) => {
     const media = get().media.find((item) => item.id === mediaId)
     const track = get().tracks.find((item) => item.id === trackId)
-    if (!media || !track || track.locked || !compatibleTrack(track, media.kind)) return null
+    if (!media || !track || isTrackLocked(get().tracks, trackId) || !compatibleTrack(track, media.kind)) return null
     get().snapshot()
     const clip = createMediaClip(media, trackId, start)
     set({ clips: [...get().clips, clip], selectedClipId: clip.id, selectedTrackId: trackId })
@@ -159,21 +161,24 @@ export const useEditor = create<EditorState>((set, get) => ({
     const track =
       get().tracks.find((item) => item.id === (trackId ?? get().selectedTrackId) && item.kind === 'text') ??
       get().tracks.find((item) => item.kind === 'text')
-    if (!track || track.locked) return
+    if (!track || isTrackLocked(get().tracks, track.id)) return
     get().snapshot()
     const clip = createTextClip(track.id, get().playhead)
     set({ clips: [...get().clips, clip], selectedClipId: clip.id, selectedTrackId: track.id })
   },
   updateClip: (id, patch, record = true) => {
-    if (record) get().snapshot()
+    const state = get()
+    const clip = state.clips.find((item) => item.id === id)
+    if (!clip || isClipTrackLocked(state.tracks, clip)) return
+    if (record) state.snapshot()
     set({
-      clips: get().clips.map((clip) => (clip.id === id ? { ...clip, ...patch } : clip)),
+      clips: get().clips.map((item) => (item.id === id ? { ...item, ...patch } : item)),
     })
   },
   moveClipTo: (id, start, trackId, record = true) => {
     const clip = get().clips.find((item) => item.id === id)
     const track = get().tracks.find((item) => item.id === trackId)
-    if (!clip || !track || track.locked) return
+    if (!clip || !track || track.locked || isClipTrackLocked(get().tracks, clip)) return
     const media = clip.mediaId ? get().media.find((item) => item.id === clip.mediaId) : null
     const kind = clip.text ? 'text' : media?.kind
     if (!kind || !compatibleTrack(track, kind)) return
@@ -184,7 +189,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
   trimClip: (id, edge, time, record = true) => {
     const clip = get().clips.find((item) => item.id === id)
-    if (!clip) return
+    if (!clip || isClipTrackLocked(get().tracks, clip)) return
     const media = clip.mediaId ? get().media.find((item) => item.id === clip.mediaId) : null
     const mediaDuration = media?.duration ?? clip.inPoint + clip.duration + 30
     if (record) get().snapshot()
@@ -194,7 +199,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   splitSelected: () => {
     const state = get()
     const clip = state.clips.find((item) => item.id === state.selectedClipId)
-    if (!clip) return
+    if (!clip || isClipTrackLocked(state.tracks, clip)) return
     const parts = splitClip(clip, state.playhead)
     if (!parts) return
     state.snapshot()
@@ -206,16 +211,21 @@ export const useEditor = create<EditorState>((set, get) => ({
   deleteSelected: () => {
     const state = get()
     if (!state.selectedClipId) return
+    const clip = state.clips.find((item) => item.id === state.selectedClipId)
+    if (!clip || isClipTrackLocked(state.tracks, clip)) return
     state.snapshot()
     set({
-      clips: state.clips.filter((clip) => clip.id !== state.selectedClipId),
+      clips: state.clips.filter((item) => item.id !== state.selectedClipId),
       selectedClipId: null,
     })
   },
   applyPreset: (id, preset) => {
-    get().snapshot()
+    const state = get()
+    const clip = state.clips.find((item) => item.id === id)
+    if (!clip || isClipTrackLocked(state.tracks, clip)) return
+    state.snapshot()
     set({
-      clips: get().clips.map((clip) => (clip.id === id ? { ...clip, grade: { ...GRADE_PRESETS[preset] } } : clip)),
+      clips: get().clips.map((item) => (item.id === id ? { ...item, grade: { ...GRADE_PRESETS[preset] } } : item)),
     })
   },
   duration: () => projectDuration(get().doc()),

@@ -170,3 +170,12 @@ export function compatibleTrack(track: Track, mediaKind: MediaAsset['kind'] | 't
   if (mediaKind === 'audio') return track.kind === 'audio'
   return track.kind === 'video'
 }
+
+export function isTrackLocked(tracks: Track[], trackId: string | null | undefined): boolean {
+  if (!trackId) return false
+  return Boolean(tracks.find((track) => track.id === trackId)?.locked)
+}
+
+export function isClipTrackLocked(tracks: Track[], clip: Clip | null | undefined): boolean {
+  return isTrackLocked(tracks, clip?.trackId)
+}

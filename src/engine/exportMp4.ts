@@ -233,6 +233,9 @@ export async function exportProjectMp4(
   settings: ExportSettings,
   onProgress?: (progress: ExportProgress) => void,
 ): Promise<Blob> {
+  if (doc.clips.length === 0) {
+    throw new Error('Add at least one clip to the timeline before exporting.')
+  }
   const pool = new MediaPool(host)
   pool.sync(doc)
   try {

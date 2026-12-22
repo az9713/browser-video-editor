@@ -1,33 +1,10 @@
 import { useRef } from 'react'
-import { probeMediaFile } from '../lib/probeMedia'
-import { uid } from '../lib/ids'
 import { useEditor } from '../store'
-import type { MediaAsset } from '../types'
 
 interface Props {
   onImportFiles: (files: FileList | File[]) => Promise<void>
   onLoadSample: () => Promise<void>
   busy: boolean
-}
-
-export async function filesToAssets(files: FileList | File[]): Promise<MediaAsset[]> {
-  const assets: MediaAsset[] = []
-  for (const file of Array.from(files)) {
-    const kind = file.type.startsWith('audio') ? 'audio' : 'video'
-    const probed = await probeMediaFile(file, kind)
-    assets.push({
-      id: uid('media'),
-      name: file.name,
-      kind: probed.kind,
-      url: URL.createObjectURL(file),
-      duration: probed.duration,
-      width: probed.width,
-      height: probed.height,
-      hasAudio: probed.hasAudio,
-      blob: file,
-    })
-  }
-  return assets
 }
 
 export function MediaBin({ onImportFiles, onLoadSample, busy }: Props) {

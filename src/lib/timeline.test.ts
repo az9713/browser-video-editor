@@ -4,6 +4,9 @@ import {
   clipEnd,
   collectSnapPoints,
   createTextClip,
+  defaultTracks,
+  isClipTrackLocked,
+  isTrackLocked,
   projectDuration,
   snapTime,
   splitClip,
@@ -76,5 +79,13 @@ describe('timeline math', () => {
     expect(text.trackId).toBe('trk_t1')
     expect(text.text?.text).toBe('Title')
     expect(text.duration).toBe(2)
+  })
+
+  it('detects locked tracks and clips on those tracks', () => {
+    const tracks = defaultTracks().map((track) => (track.id === 'trk_v1' ? { ...track, locked: true } : track))
+    expect(isTrackLocked(tracks, 'trk_v1')).toBe(true)
+    expect(isTrackLocked(tracks, 'trk_v2')).toBe(false)
+    expect(isClipTrackLocked(tracks, clip({ id: 'a', start: 0, duration: 1, trackId: 'trk_v1' }))).toBe(true)
+    expect(isClipTrackLocked(tracks, clip({ id: 'b', start: 0, duration: 1, trackId: 'trk_v2' }))).toBe(false)
   })
 })

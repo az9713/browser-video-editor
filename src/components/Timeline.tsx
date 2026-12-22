@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react'
-import { collectSnapPoints, snapTime } from '../lib/timeline'
+import { collectSnapPoints, isClipTrackLocked, snapTime } from '../lib/timeline'
 import { formatTimecode } from '../lib/time'
 import { useEditor } from '../store'
 import type { Clip, Track } from '../types'
@@ -15,6 +15,8 @@ export function Timeline() {
   const snap = useEditor((s) => s.snap)
   const selectedClipId = useEditor((s) => s.selectedClipId)
   const duration = Math.max(useEditor((s) => s.duration()), 8)
+  const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? null
+  const selectedLocked = isClipTrackLocked(tracks, selectedClip)
   const setPlayhead = useEditor((s) => s.setPlayhead)
   const setZoom = useEditor((s) => s.setZoom)
   const selectClip = useEditor((s) => s.selectClip)
@@ -59,8 +61,8 @@ export function Timeline() {
           <button type="button" data-testid="add-audio-track" onClick={() => addTrack('audio')}>+ Audio</button>
           <button type="button" data-testid="add-text-track" onClick={() => addTrack('text')}>+ Text</button>
           <button type="button" data-testid="add-text-clip" onClick={() => addTextClip()}>Add Text</button>
-          <button type="button" data-testid="split-clip" onClick={() => splitSelected()}>Split</button>
-          <button type="button" data-testid="delete-clip" onClick={() => deleteSelected()}>Delete</button>
+          <button type="button" data-testid="split-clip" onClick={() => splitSelected()} disabled={selectedLocked}>Split</button>
+          <button type="button" data-testid="delete-clip" onClick={() => deleteSelected()} disabled={selectedLocked}>Delete</button>
           <button type="button" data-testid="undo" onClick={() => undo()}>Undo</button>
           <button type="button" data-testid="redo" onClick={() => redo()}>Redo</button>
         </div>
@@ -166,7 +168,7 @@ function TrackRow({
   trimClip: (id: string, edge: 'start' | 'end', time: number, record?: boolean) => void
 }) {
   return (
-    <div className={`track-row ${track.kind}`} data-testid={`track-${track.name}`}>
+    <div className={`track-row ${track.kind}${track.locked ? ' locked' : ''}`} data-testid={`track-${track.name}`}>
       <div className="track-label" onClick={onSelectTrack}>
         <strong>{track.name}</strong>
         <div className="track-toggles">
@@ -234,7 +236,7 @@ function ClipBlock({
 }) {
   return (
     <div
-      className={`clip ${selected ? 'selected' : ''} ${clip.text ? 'text' : ''}`}
+      className={`clip ${selected ? 'selected' : ''} ${clip.text ? 'text' : ''} ${locked ? 'locked' : ''}`}
       data-testid={`clip-${clip.id}`}
       data-clip-name={clip.name}
       style={{ left: clip.start * zoom, width: Math.max(8, clip.duration * zoom) }}
@@ -266,6 +268,7 @@ function ClipBlock({
         className="handle left"
         data-testid={`trim-start-${clip.id}`}
         onPointerDown={(event) => {
+          if (locked) return
           event.stopPropagation()
           useEditor.getState().snapshot()
           const move = (ev: PointerEvent) => trimClip(clip.id, 'start', maybeSnap(timeFromClientX(ev.clientX), clip.id), false)
@@ -284,6 +287,7 @@ function ClipBlock({
         className="handle right"
         data-testid={`trim-end-${clip.id}`}
         onPointerDown={(event) => {
+          if (locked) return
           event.stopPropagation()
           useEditor.getState().snapshot()
           const move = (ev: PointerEvent) => trimClip(clip.id, 'end', maybeSnap(timeFromClientX(ev.clientX), clip.id), false)

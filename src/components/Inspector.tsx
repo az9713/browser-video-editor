@@ -18,6 +18,7 @@ export function Inspector() {
   const applyPreset = useEditor((s) => s.applyPreset)
   const masterVolume = useEditor((s) => s.masterVolume)
   const setMasterVolume = useEditor((s) => s.setMasterVolume)
+  const clipLocked = Boolean(clip && track?.locked)
 
   return (
     <aside className="panel inspector" data-testid="inspector">
@@ -58,6 +59,11 @@ export function Inspector() {
         <>
           <section>
             <h3>{clip.name}</h3>
+            {clipLocked && (
+              <p className="lock-hint" data-testid="clip-locked-hint">
+                Track {track?.name} is locked. Unlock it to edit this clip.
+              </p>
+            )}
             <label className="field">
               Clip volume
               <input
@@ -67,6 +73,7 @@ export function Inspector() {
                 max={1}
                 step={0.01}
                 value={clip.volume}
+                disabled={clipLocked}
                 onChange={(event) => updateClip(clip.id, { volume: Number(event.target.value) })}
               />
             </label>
@@ -75,6 +82,7 @@ export function Inspector() {
                 data-testid="clip-mute"
                 type="checkbox"
                 checked={clip.muted}
+                disabled={clipLocked}
                 onChange={(event) => updateClip(clip.id, { muted: event.target.checked })}
               />
               Mute clip
@@ -89,6 +97,7 @@ export function Inspector() {
                 min={0}
                 max={2}
                 value={clip.effects.brightness}
+                disabled={clipLocked}
                 onChange={(brightness) => updateClip(clip.id, { effects: { ...clip.effects, brightness } })}
               />
               <Slider
@@ -97,6 +106,7 @@ export function Inspector() {
                 min={0}
                 max={2}
                 value={clip.effects.contrast}
+                disabled={clipLocked}
                 onChange={(contrast) => updateClip(clip.id, { effects: { ...clip.effects, contrast } })}
               />
               <Slider
@@ -105,6 +115,7 @@ export function Inspector() {
                 min={0}
                 max={2}
                 value={clip.effects.saturation}
+                disabled={clipLocked}
                 onChange={(saturation) => updateClip(clip.id, { effects: { ...clip.effects, saturation } })}
               />
             </section>
@@ -119,20 +130,21 @@ export function Inspector() {
                     type="button"
                     data-testid={`preset-${preset.id}`}
                     className={clip.grade.preset === preset.id ? 'active' : ''}
+                    disabled={clipLocked}
                     onClick={() => applyPreset(clip.id, preset.id)}
                   >
                     {preset.label}
                   </button>
                 ))}
               </div>
-              <Slider testId="exposure" label="Exposure" min={-1} max={1} step={0.01} value={clip.grade.exposure} onChange={(exposure) => updateClip(clip.id, { grade: { ...clip.grade, exposure, preset: 'neutral' } })} />
-              <Slider testId="temperature" label="Temperature" min={-50} max={50} value={clip.grade.temperature} onChange={(temperature) => updateClip(clip.id, { grade: { ...clip.grade, temperature, preset: 'neutral' } })} />
-              <Slider testId="tint" label="Tint" min={-50} max={50} value={clip.grade.tint} onChange={(tint) => updateClip(clip.id, { grade: { ...clip.grade, tint, preset: 'neutral' } })} />
-              <Slider testId="lift" label="Lift" min={-0.3} max={0.3} step={0.01} value={clip.grade.lift} onChange={(lift) => updateClip(clip.id, { grade: { ...clip.grade, lift, preset: 'neutral' } })} />
-              <Slider testId="gamma" label="Gamma" min={0.4} max={2} step={0.01} value={clip.grade.gamma} onChange={(gamma) => updateClip(clip.id, { grade: { ...clip.grade, gamma, preset: 'neutral' } })} />
-              <Slider testId="gain" label="Gain" min={0.4} max={2} step={0.01} value={clip.grade.gain} onChange={(gain) => updateClip(clip.id, { grade: { ...clip.grade, gain, preset: 'neutral' } })} />
-              <Slider testId="shadows" label="Shadows" min={-0.4} max={0.4} step={0.01} value={clip.grade.shadows} onChange={(shadows) => updateClip(clip.id, { grade: { ...clip.grade, shadows, preset: 'neutral' } })} />
-              <Slider testId="highlights" label="Highlights" min={-0.4} max={0.4} step={0.01} value={clip.grade.highlights} onChange={(highlights) => updateClip(clip.id, { grade: { ...clip.grade, highlights, preset: 'neutral' } })} />
+              <Slider testId="exposure" label="Exposure" min={-1} max={1} step={0.01} value={clip.grade.exposure} disabled={clipLocked} onChange={(exposure) => updateClip(clip.id, { grade: { ...clip.grade, exposure, preset: 'neutral' } })} />
+              <Slider testId="temperature" label="Temperature" min={-50} max={50} value={clip.grade.temperature} disabled={clipLocked} onChange={(temperature) => updateClip(clip.id, { grade: { ...clip.grade, temperature, preset: 'neutral' } })} />
+              <Slider testId="tint" label="Tint" min={-50} max={50} value={clip.grade.tint} disabled={clipLocked} onChange={(tint) => updateClip(clip.id, { grade: { ...clip.grade, tint, preset: 'neutral' } })} />
+              <Slider testId="lift" label="Lift" min={-0.3} max={0.3} step={0.01} value={clip.grade.lift} disabled={clipLocked} onChange={(lift) => updateClip(clip.id, { grade: { ...clip.grade, lift, preset: 'neutral' } })} />
+              <Slider testId="gamma" label="Gamma" min={0.4} max={2} step={0.01} value={clip.grade.gamma} disabled={clipLocked} onChange={(gamma) => updateClip(clip.id, { grade: { ...clip.grade, gamma, preset: 'neutral' } })} />
+              <Slider testId="gain" label="Gain" min={0.4} max={2} step={0.01} value={clip.grade.gain} disabled={clipLocked} onChange={(gain) => updateClip(clip.id, { grade: { ...clip.grade, gain, preset: 'neutral' } })} />
+              <Slider testId="shadows" label="Shadows" min={-0.4} max={0.4} step={0.01} value={clip.grade.shadows} disabled={clipLocked} onChange={(shadows) => updateClip(clip.id, { grade: { ...clip.grade, shadows, preset: 'neutral' } })} />
+              <Slider testId="highlights" label="Highlights" min={-0.4} max={0.4} step={0.01} value={clip.grade.highlights} disabled={clipLocked} onChange={(highlights) => updateClip(clip.id, { grade: { ...clip.grade, highlights, preset: 'neutral' } })} />
             </section>
           )}
           {clip.mediaId && (
@@ -141,6 +153,7 @@ export function Inspector() {
               <select
                 data-testid="transition-type"
                 value={clip.transitionOut?.type ?? ''}
+                disabled={clipLocked}
                 onChange={(event) => {
                   const type = event.target.value as TransitionType | ''
                   updateClip(clip.id, {
@@ -162,6 +175,7 @@ export function Inspector() {
                 max={2}
                 step={0.05}
                 value={clip.transitionOut?.duration ?? 0.5}
+                disabled={clipLocked}
                 onChange={(duration) =>
                   updateClip(clip.id, {
                     transitionOut: { type: clip.transitionOut?.type ?? 'crossfade', duration },
@@ -178,6 +192,7 @@ export function Inspector() {
                 <input
                   data-testid="text-content"
                   value={clip.text.text}
+                  disabled={clipLocked}
                   onChange={(event) => updateClip(clip.id, { text: { ...clip.text!, text: event.target.value }, name: event.target.value })}
                 />
               </label>
@@ -186,6 +201,7 @@ export function Inspector() {
                 <select
                   data-testid="text-font"
                   value={clip.text.fontFamily}
+                  disabled={clipLocked}
                   onChange={(event) => updateClip(clip.id, { text: { ...clip.text!, fontFamily: event.target.value } })}
                 >
                   <option>Trebuchet MS</option>
@@ -194,16 +210,17 @@ export function Inspector() {
                   <option>Courier New</option>
                 </select>
               </label>
-              <Slider testId="text-size" label="Size" min={18} max={120} value={clip.text.fontSize} onChange={(fontSize) => updateClip(clip.id, { text: { ...clip.text!, fontSize } })} />
+              <Slider testId="text-size" label="Size" min={18} max={120} value={clip.text.fontSize} disabled={clipLocked} onChange={(fontSize) => updateClip(clip.id, { text: { ...clip.text!, fontSize } })} />
               <label className="field">
                 Color
-                <input data-testid="text-color" type="color" value={clip.text.color} onChange={(event) => updateClip(clip.id, { text: { ...clip.text!, color: event.target.value } })} />
+                <input data-testid="text-color" type="color" value={clip.text.color} disabled={clipLocked} onChange={(event) => updateClip(clip.id, { text: { ...clip.text!, color: event.target.value } })} />
               </label>
               <label className="field">
                 Background
                 <input
                   data-testid="text-background"
                   value={clip.text.background}
+                  disabled={clipLocked}
                   onChange={(event) => updateClip(clip.id, { text: { ...clip.text!, background: event.target.value } })}
                 />
               </label>
@@ -212,13 +229,14 @@ export function Inspector() {
                   data-testid="text-shadow"
                   type="checkbox"
                   checked={clip.text.shadow}
+                  disabled={clipLocked}
                   onChange={(event) => updateClip(clip.id, { text: { ...clip.text!, shadow: event.target.checked } })}
                 />
                 Shadow
               </label>
-              <Slider testId="text-x" label="X" min={0} max={1} step={0.01} value={clip.text.x} onChange={(x) => updateClip(clip.id, { text: { ...clip.text!, x } })} />
-              <Slider testId="text-y" label="Y" min={0} max={1} step={0.01} value={clip.text.y} onChange={(y) => updateClip(clip.id, { text: { ...clip.text!, y } })} />
-              <Slider testId="text-duration" label="Duration" min={0.2} max={20} step={0.1} value={clip.duration} onChange={(duration) => updateClip(clip.id, { duration })} />
+              <Slider testId="text-x" label="X" min={0} max={1} step={0.01} value={clip.text.x} disabled={clipLocked} onChange={(x) => updateClip(clip.id, { text: { ...clip.text!, x } })} />
+              <Slider testId="text-y" label="Y" min={0} max={1} step={0.01} value={clip.text.y} disabled={clipLocked} onChange={(y) => updateClip(clip.id, { text: { ...clip.text!, y } })} />
+              <Slider testId="text-duration" label="Duration" min={0.2} max={20} step={0.1} value={clip.duration} disabled={clipLocked} onChange={(duration) => updateClip(clip.id, { duration })} />
             </section>
           )}
         </>
@@ -234,6 +252,7 @@ function Slider({
   max,
   step = 0.01,
   value,
+  disabled = false,
   onChange,
 }: {
   label: string
@@ -242,6 +261,7 @@ function Slider({
   max: number
   step?: number
   value: number
+  disabled?: boolean
   onChange: (value: number) => void
 }) {
   return (
@@ -254,6 +274,7 @@ function Slider({
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         onChange={(event) => onChange(Number(event.target.value))}
       />
     </label>
