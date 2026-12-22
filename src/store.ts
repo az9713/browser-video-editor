@@ -1,0 +1,222 @@
+import { create } from 'zustand'
+import { uid } from './lib/ids'
+import {
+  compatibleTrack,
+  createMediaClip,
+  createTextClip,
+  defaultTracks,
+  moveClip,
+  nextTrackName,
+  projectDuration,
+  splitClip,
+  trimClipEnd,
+  trimClipStart,
+} from './lib/timeline'
+import type { Clip, MediaAsset, ProjectDoc, Track, TrackKind } from './types'
+import { GRADE_PRESETS, type GradePreset } from './types'
+
+interface EditorState {
+  media: MediaAsset[]
+  tracks: Track[]
+  clips: Clip[]
+  playhead: number
+  playing: boolean
+  zoom: number
+  fps: number
+  selectedClipId: string | null
+  selectedTrackId: string | null
+  snap: boolean
+  masterVolume: number
+  past: ProjectDoc[]
+  future: ProjectDoc[]
+  status: string
+  doc: () => ProjectDoc
+  snapshot: () => void
+  undo: () => void
+  redo: () => void
+  setPlayhead: (time: number) => void
+  setPlaying: (playing: boolean) => void
+  setZoom: (zoom: number) => void
+  setStatus: (status: string) => void
+  setMasterVolume: (volume: number) => void
+  selectClip: (id: string | null) => void
+  selectTrack: (id: string | null) => void
+  addMedia: (asset: MediaAsset) => void
+  addTrack: (kind: TrackKind) => void
+  updateTrack: (id: string, patch: Partial<Track>) => void
+  placeMedia: (mediaId: string, trackId: string, start: number) => string | null
+  addTextClip: (trackId?: string) => void
+  updateClip: (id: string, patch: Partial<Clip>, record?: boolean) => void
+  moveClipTo: (id: string, start: number, trackId: string, record?: boolean) => void
+  trimClip: (id: string, edge: 'start' | 'end', time: number, record?: boolean) => void
+  splitSelected: () => void
+  deleteSelected: () => void
+  applyPreset: (id: string, preset: GradePreset) => void
+  duration: () => number
+}
+
+function cloneDoc(state: Pick<EditorState, 'media' | 'tracks' | 'clips'>): ProjectDoc {
+  return {
+    media: state.media,
+    tracks: state.tracks.map((track) => ({ ...track })),
+    clips: state.clips.map((clip) => ({
+      ...clip,
+      effects: { ...clip.effects },
+      grade: { ...clip.grade },
+      text: clip.text ? { ...clip.text } : null,
+      transitionOut: clip.transitionOut ? { ...clip.transitionOut } : null,
+    })),
+  }
+}
+
+export const useEditor = create<EditorState>((set, get) => ({
+  media: [],
+  tracks: defaultTracks(),
+  clips: [],
+  playhead: 0,
+  playing: false,
+  zoom: 80,
+  fps: 30,
+  selectedClipId: null,
+  selectedTrackId: 'trk_v1',
+  snap: true,
+  masterVolume: 1,
+  past: [],
+  future: [],
+  status: 'Ready',
+  doc: () => {
+    const state = get()
+    return { media: state.media, tracks: state.tracks, clips: state.clips }
+  },
+  snapshot: () => {
+    const state = get()
+    set({ past: [...state.past.slice(-49), cloneDoc(state)], future: [] })
+  },
+  undo: () => {
+    const state = get()
+    const previous = state.past.at(-1)
+    if (!previous) return
+    set({
+      past: state.past.slice(0, -1),
+      future: [cloneDoc(state), ...state.future],
+      media: previous.media,
+      tracks: previous.tracks,
+      clips: previous.clips,
+    })
+  },
+  redo: () => {
+    const state = get()
+    const next = state.future[0]
+    if (!next) return
+    set({
+      future: state.future.slice(1),
+      past: [...state.past, cloneDoc(state)],
+      media: next.media,
+      tracks: next.tracks,
+      clips: next.clips,
+    })
+  },
+  setPlayhead: (time) => set({ playhead: Math.max(0, time) }),
+  setPlaying: (playing) => set({ playing }),
+  setZoom: (zoom) => set({ zoom: Math.min(240, Math.max(24, zoom)) }),
+  setStatus: (status) => set({ status }),
+  setMasterVolume: (volume) => set({ masterVolume: volume }),
+  selectClip: (id) => set({ selectedClipId: id }),
+  selectTrack: (id) => set({ selectedTrackId: id }),
+  addMedia: (asset) => {
+    get().snapshot()
+    set({ media: [...get().media, asset] })
+  },
+  addTrack: (kind) => {
+    get().snapshot()
+    const tracks = get().tracks
+    const track: Track = {
+      id: uid('trk'),
+      kind,
+      name: nextTrackName(tracks, kind),
+      muted: false,
+      hidden: false,
+      locked: false,
+      solo: false,
+      volume: 1,
+    }
+    const next = kind === 'video' ? [track, ...tracks] : [...tracks, track]
+    set({ tracks: next, selectedTrackId: track.id })
+  },
+  updateTrack: (id, patch) => {
+    set({ tracks: get().tracks.map((track) => (track.id === id ? { ...track, ...patch } : track)) })
+  },
+  placeMedia: (mediaId, trackId, start) => {
+    const media = get().media.find((item) => item.id === mediaId)
+    const track = get().tracks.find((item) => item.id === trackId)
+    if (!media || !track || track.locked || !compatibleTrack(track, media.kind)) return null
+    get().snapshot()
+    const clip = createMediaClip(media, trackId, start)
+    set({ clips: [...get().clips, clip], selectedClipId: clip.id, selectedTrackId: trackId })
+    return clip.id
+  },
+  addTextClip: (trackId) => {
+    const track =
+      get().tracks.find((item) => item.id === (trackId ?? get().selectedTrackId) && item.kind === 'text') ??
+      get().tracks.find((item) => item.kind === 'text')
+    if (!track || track.locked) return
+    get().snapshot()
+    const clip = createTextClip(track.id, get().playhead)
+    set({ clips: [...get().clips, clip], selectedClipId: clip.id, selectedTrackId: track.id })
+  },
+  updateClip: (id, patch, record = true) => {
+    if (record) get().snapshot()
+    set({
+      clips: get().clips.map((clip) => (clip.id === id ? { ...clip, ...patch } : clip)),
+    })
+  },
+  moveClipTo: (id, start, trackId, record = true) => {
+    const clip = get().clips.find((item) => item.id === id)
+    const track = get().tracks.find((item) => item.id === trackId)
+    if (!clip || !track || track.locked) return
+    const media = clip.mediaId ? get().media.find((item) => item.id === clip.mediaId) : null
+    const kind = clip.text ? 'text' : media?.kind
+    if (!kind || !compatibleTrack(track, kind)) return
+    if (record) get().snapshot()
+    set({
+      clips: get().clips.map((item) => (item.id === id ? moveClip(item, start, trackId) : item)),
+    })
+  },
+  trimClip: (id, edge, time, record = true) => {
+    const clip = get().clips.find((item) => item.id === id)
+    if (!clip) return
+    const media = clip.mediaId ? get().media.find((item) => item.id === clip.mediaId) : null
+    const mediaDuration = media?.duration ?? clip.inPoint + clip.duration + 30
+    if (record) get().snapshot()
+    const next = edge === 'start' ? trimClipStart(clip, time, mediaDuration) : trimClipEnd(clip, time, mediaDuration)
+    set({ clips: get().clips.map((item) => (item.id === id ? next : item)) })
+  },
+  splitSelected: () => {
+    const state = get()
+    const clip = state.clips.find((item) => item.id === state.selectedClipId)
+    if (!clip) return
+    const parts = splitClip(clip, state.playhead)
+    if (!parts) return
+    state.snapshot()
+    set({
+      clips: state.clips.flatMap((item) => (item.id === clip.id ? parts : [item])),
+      selectedClipId: parts[1].id,
+    })
+  },
+  deleteSelected: () => {
+    const state = get()
+    if (!state.selectedClipId) return
+    state.snapshot()
+    set({
+      clips: state.clips.filter((clip) => clip.id !== state.selectedClipId),
+      selectedClipId: null,
+    })
+  },
+  applyPreset: (id, preset) => {
+    get().snapshot()
+    set({
+      clips: get().clips.map((clip) => (clip.id === id ? { ...clip, grade: { ...GRADE_PRESETS[preset] } } : clip)),
+    })
+  },
+  duration: () => projectDuration(get().doc()),
+}))
