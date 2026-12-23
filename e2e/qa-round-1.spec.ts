@@ -24,6 +24,8 @@ async function assertPreviewContained(page: Page) {
   const transportBox = await page.locator('.transport').boundingBox()
   const monitorBox = await page.locator('.monitor').boundingBox()
   expect(canvasBox && transportBox && monitorBox).toBeTruthy()
+  expect(canvasBox!.width).toBeGreaterThan(200)
+  expect(canvasBox!.height).toBeGreaterThan(110)
   expect(canvasBox!.y + canvasBox!.height).toBeLessThanOrEqual(transportBox!.y + 0.5)
   expect(canvasBox!.x).toBeGreaterThanOrEqual(monitorBox!.x - 0.5)
   expect(canvasBox!.y).toBeGreaterThanOrEqual(monitorBox!.y - 0.5)
@@ -49,13 +51,16 @@ for (const viewport of [
   { width: 1440, height: 900 },
   { width: 1280, height: 720 },
   { width: 1024, height: 768 },
+  { width: 980, height: 768 },
+  { width: 900, height: 800 },
+  { width: 390, height: 844 },
 ]) {
   test(`preview canvas stays inside the monitor at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     const consoleErrors = collectErrors(page)
     await page.setViewportSize(viewport)
     await loadSample(page)
     await assertPreviewContained(page)
-    if (viewport.width !== 1024) {
+    if (viewport.width > 1024) {
       await assertCheckboxInline(page, 'clip-mute')
       await page.screenshot({
         path: resolve(ARTIFACTS, `qa-layout-${viewport.width}x${viewport.height}.png`),

@@ -266,6 +266,11 @@ button.active, button.on { background: #3a2d16; border-color: var(--amber); }
 .export-warning { color: var(--amber); font-size: 13px; margin: 0; }
 
 @media (max-width: 980px) {
-  .workspace { grid-template-columns: 1fr; }
-  .app { grid-template-rows: 52px auto 280px; }
+  .app { grid-template: 52px minmax(0, 1fr) 280px / minmax(0, 1fr); }
+  .timeline-bar { overflow-x: auto; }
+  button { white-space: nowrap; }
+  .workspace { grid-template-columns: 1fr; grid-auto-rows: max-content; overflow: auto; }
+  .preview { order: -1; }
+  /* .monitor is a size container, so it needs an explicit height when the row is content-sized. */
+  .monitor { flex: none; height: min(56.25vw, 36vh); }
 }
