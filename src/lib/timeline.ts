@@ -20,8 +20,9 @@ export function clipAtTime(clip: Clip, time: number): boolean {
   return time >= clip.start && time < clipEnd(clip)
 }
 
+/** Source time for a timeline time. Before or after the clip, it holds the first or last source time. */
 export function mediaTimeForClip(clip: Clip, timelineTime: number): number {
-  return clip.inPoint + (timelineTime - clip.start)
+  return clip.inPoint + clamp(timelineTime - clip.start, 0, clip.duration)
 }
 
 export function defaultTracks(): Track[] {
@@ -95,31 +96,33 @@ export function collectSnapPoints(doc: ProjectDoc, playhead: number, ignoreClipI
   return [...points]
 }
 
-export function snapTime(time: number, points: number[], threshold: number): number {
-  let best = time
+/** Snaps a time to the nearest point. With a duration, the end of the clip can snap too. Returns the start time. */
+export function snapTime(time: number, points: number[], threshold: number, duration = 0): number {
+  let best = 0
   let bestDist = threshold
-  for (const point of points) {
-    const dist = Math.abs(point - time)
-    if (dist <= bestDist) {
-      best = point
-      bestDist = dist
+  for (const edge of [time, time + duration]) {
+    for (const point of points) {
+      const dist = Math.abs(point - edge)
+      if (dist < bestDist) {
+        best = point - edge
+        bestDist = dist
+      }
     }
   }
-  return best
+  return time + best
 }
 
 export function moveClip(clip: Clip, start: number, trackId: string): Clip {
   return { ...clip, start: Math.max(0, start), trackId }
 }
 
-export function trimClipStart(clip: Clip, nextStart: number, mediaDuration: number): Clip {
+export function trimClipStart(clip: Clip, nextStart: number): Clip {
   const end = clipEnd(clip)
-  const maxStart = end - 0.05
-  const start = clamp(nextStart, 0, maxStart)
-  const delta = start - clip.start
-  const inPoint = clamp(clip.inPoint + delta, 0, Math.max(0, mediaDuration - 0.05))
-  const duration = Math.max(0.05, end - start)
-  return { ...clip, start, inPoint, duration }
+  // Media cannot start before the first source frame. Text has no source, so it is free.
+  const minStart = clip.mediaId ? Math.max(0, clip.start - clip.inPoint) : 0
+  const start = clamp(nextStart, minStart, end - 0.05)
+  const inPoint = clip.mediaId ? Math.max(0, clip.inPoint + start - clip.start) : 0
+  return { ...clip, start, inPoint, duration: end - start }
 }
 
 export function trimClipEnd(clip: Clip, nextEnd: number, mediaDuration: number): Clip {
@@ -142,13 +145,13 @@ export function splitClip(clip: Clip, time: number): [Clip, Clip] | null {
   return [left, right]
 }
 
+/** The clip that a transition blends to: the next clip on the track, if it touches or overlaps the outgoing clip. */
 export function findTransitionPair(doc: ProjectDoc, outgoing: Clip): Clip | null {
-  if (!outgoing.transitionOut) return null
-  const end = clipEnd(outgoing)
-  const candidates = clipsOnTrack(doc, outgoing.trackId).filter(
-    (clip) => clip.id !== outgoing.id && clip.start < end && clipEnd(clip) > end - outgoing.transitionOut!.duration,
-  )
-  return candidates.sort((a, b) => a.start - b.start)[0] ?? null
+  const window = transitionWindow(outgoing)
+  if (!window) return null
+  const clips = clipsOnTrack(doc, outgoing.trackId)
+  const later = clips.slice(clips.findIndex((clip) => clip.id === outgoing.id) + 1)
+  return later.find((clip) => clip.start <= window.end + 0.001 && clipEnd(clip) > window.start) ?? null
 }
 
 export function transitionWindow(outgoing: Clip): { start: number; end: number } | null {
@@ -160,7 +163,7 @@ export function transitionWindow(outgoing: Clip): { start: number; end: number }
 
 export function trackAudible(track: Track, tracks: Track[]): boolean {
   if (track.muted) return false
-  const soloed = tracks.some((item) => item.solo)
+  const soloed = tracks.some((item) => item.solo && item.kind !== 'text')
   if (soloed && !track.solo) return false
   return true
 }
@@ -169,4 +172,13 @@ export function compatibleTrack(track: Track, mediaKind: MediaAsset['kind'] | 't
   if (mediaKind === 'text') return track.kind === 'text'
   if (mediaKind === 'audio') return track.kind === 'audio'
   return track.kind === 'video'
+}
+
+export function isTrackLocked(tracks: Track[], trackId: string | null | undefined): boolean {
+  if (!trackId) return false
+  return Boolean(tracks.find((track) => track.id === trackId)?.locked)
+}
+
+export function isClipTrackLocked(tracks: Track[], clip: Clip | null | undefined): boolean {
+  return isTrackLocked(tracks, clip?.trackId)
 }

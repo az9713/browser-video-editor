@@ -1,10 +1,8 @@
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer'
 import { encodeWav } from '../lib/wav'
-import { FFmpeg } from '@ffmpeg/ffmpeg'
-import { toBlobURL } from '@ffmpeg/util'
+import { runFfmpeg } from './ffmpeg'
 
 export interface SampleClipSpec {
-  name: string
   duration: number
   hue: number
   toneHz: number
@@ -51,9 +49,7 @@ async function encodeCanvasVideo(
   const chunks: { chunk: EncodedVideoChunk; meta?: EncodedVideoChunkMetadata }[] = []
   const encoder = new VideoEncoder({
     output: (chunk, meta) => chunks.push({ chunk, meta }),
-    error: (error) => {
-      throw error
-    },
+    error: () => undefined, // flush() rejects with the same error.
   })
   encoder.configure({
     codec: 'avc1.42001f',
@@ -101,76 +97,18 @@ async function renderTone(duration: number, hz: number): Promise<AudioBuffer> {
   return offline.startRendering()
 }
 
-let ffmpeg: FFmpeg | null = null
-let ffmpegLock: Promise<void> = Promise.resolve()
-
-async function withFfmpeg<T>(fn: (instance: FFmpeg) => Promise<T>): Promise<T> {
-  let release: () => void = () => undefined
-  const previous = ffmpegLock
-  ffmpegLock = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  await previous
-  try {
-    if (!ffmpeg?.loaded) {
-      ffmpeg = new FFmpeg()
-      await ffmpeg.load({
-        coreURL: await toBlobURL('/ffmpeg/ffmpeg-core.js', 'text/javascript'),
-        wasmURL: await toBlobURL('/ffmpeg/ffmpeg-core.wasm', 'application/wasm'),
-      })
-    }
-    return await fn(ffmpeg)
-  } finally {
-    release()
-  }
-}
-
-async function muxSample(video: Blob, wav: Blob): Promise<Blob> {
-  return withFfmpeg(async (ffmpeg) => {
-  await ffmpeg.writeFile('sample-v.mp4', new Uint8Array(await video.arrayBuffer()))
-  await ffmpeg.writeFile('sample-a.wav', new Uint8Array(await wav.arrayBuffer()))
-  const code = await ffmpeg.exec([
-    '-i',
-    'sample-v.mp4',
-    '-i',
-    'sample-a.wav',
-    '-c:v',
-    'copy',
-    '-c:a',
-    'aac',
-    '-shortest',
-    '-movflags',
-    '+faststart',
-    'sample-out.mp4',
-  ])
-  if (code !== 0) throw new Error('Failed to mux sample clip')
-  const data = await ffmpeg.readFile('sample-out.mp4')
-  const raw = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data))
-  const bytes = new Uint8Array(raw.byteLength)
-  bytes.set(raw)
-  return new Blob([bytes], { type: 'video/mp4' })
-  })
-}
-
-
 export async function generateSampleVideo(spec: SampleClipSpec): Promise<Blob> {
   const video = await encodeCanvasVideo(spec, 1280, 720, 30)
-  const tone = await renderTone(spec.duration, spec.toneHz)
-  return muxSample(video, encodeWav(tone))
+  const tone = encodeWav(await renderTone(spec.duration, spec.toneHz))
+  return runFfmpeg(
+    { 'sample-v.mp4': video, 'sample-a.wav': tone },
+    ['-c:v', 'copy', '-c:a', 'aac', '-shortest', '-movflags', '+faststart'],
+    'sample-out.mp4',
+    'video/mp4',
+  )
 }
 
-export async function generateSampleAudio(name: string, duration: number, hz: number): Promise<Blob> {
-  void name
-  const tone = await renderTone(duration, hz)
-  const wav = encodeWav(tone)
-  return withFfmpeg(async (ffmpeg) => {
-    await ffmpeg.writeFile('bed.wav', new Uint8Array(await wav.arrayBuffer()))
-    const code = await ffmpeg.exec(['-i', 'bed.wav', '-c:a', 'aac', '-b:a', '128k', 'bed.m4a'])
-    if (code !== 0) throw new Error('Failed to encode sample audio')
-    const data = await ffmpeg.readFile('bed.m4a')
-    const raw = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data))
-    const bytes = new Uint8Array(raw.byteLength)
-    bytes.set(raw)
-    return new Blob([bytes], { type: 'audio/mp4' })
-  })
+export async function generateSampleAudio(duration: number, hz: number): Promise<Blob> {
+  const tone = encodeWav(await renderTone(duration, hz))
+  return runFfmpeg({ 'bed.wav': tone }, ['-c:a', 'aac', '-b:a', '128k'], 'bed.m4a', 'audio/mp4')
 }

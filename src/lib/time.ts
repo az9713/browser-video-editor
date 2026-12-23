@@ -13,7 +13,3 @@ export function formatTimecode(seconds: number, fps = 30): string {
   const pad = (n: number) => n.toString().padStart(2, '0')
   return `${pad(h)}:${pad(m)}:${pad(s)}:${pad(frames)}`
 }
-
-export function frameStep(fps: number): number {
-  return 1 / fps
-}

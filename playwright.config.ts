@@ -14,7 +14,7 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'npm run preview -- --host 127.0.0.1 --port 4173',
+    command: 'npm run build:e2e && npm run preview -- --outDir dist-e2e --host 127.0.0.1 --port 4173',
     port: 4173,
     reuseExistingServer: false,
     timeout: 120_000,

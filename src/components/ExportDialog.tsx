@@ -1,38 +1,32 @@
 import { useState } from 'react'
-
-export interface ExportChoice {
-  resolution: '480p' | '720p' | '1080p'
-  fps: 24 | 30
-}
-
-const SIZES = {
-  '480p': { width: 854, height: 480 },
-  '720p': { width: 1280, height: 720 },
-  '1080p': { width: 1920, height: 1080 },
-} as const
+import type { ExportChoice } from '../lib/exportSettings'
 
 interface Props {
   open: boolean
   busy: boolean
   progress: number
   phase: string
+  error: string | null
+  clipCount: number
   onClose: () => void
   onExport: (choice: ExportChoice) => Promise<void>
 }
 
-export function resolutionSize(resolution: ExportChoice['resolution']) {
-  return SIZES[resolution]
-}
-
-export function ExportDialog({ open, busy, progress, phase, onClose, onExport }: Props) {
+export function ExportDialog({ open, busy, progress, phase, error, clipCount, onClose, onExport }: Props) {
   const [resolution, setResolution] = useState<ExportChoice['resolution']>('720p')
   const [fps, setFps] = useState<ExportChoice['fps']>(30)
+  const empty = clipCount === 0
   if (!open) return null
   return (
     <div className="modal-backdrop" data-testid="export-dialog">
       <div className="modal">
         <h2>Export MP4</h2>
         <p>Client-side H.264 video and AAC audio. Nothing is uploaded.</p>
+        {empty && (
+          <p className="export-warning" data-testid="export-empty-warning">
+            Add at least one clip to the timeline before exporting.
+          </p>
+        )}
         <label className="field">
           Resolution
           <select
@@ -64,6 +58,11 @@ export function ExportDialog({ open, busy, progress, phase, onClose, onExport }:
             </em>
           </div>
         )}
+        {error && (
+          <p className="export-error" role="alert" data-testid="export-error">
+            Export failed. {error}
+          </p>
+        )}
         <div className="row">
           <button type="button" onClick={onClose} disabled={busy}>
             Close
@@ -72,7 +71,7 @@ export function ExportDialog({ open, busy, progress, phase, onClose, onExport }:
             type="button"
             className="primary"
             data-testid="export-start"
-            disabled={busy}
+            disabled={busy || empty}
             onClick={() => void onExport({ resolution, fps })}
           >
             Export
