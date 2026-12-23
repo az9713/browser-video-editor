@@ -12,7 +12,6 @@ function mediaAsset(): MediaAsset {
     duration: 3,
     width: 640,
     height: 360,
-    hasAudio: true,
     blob: new Blob(['x'], { type: 'video/mp4' }),
   }
 }
@@ -28,10 +27,10 @@ function resetStore() {
     fps: 30,
     selectedClipId: null,
     selectedTrackId: 'trk_v1',
-    snap: true,
     masterVolume: 1,
     past: [],
     future: [],
+    editKey: null,
     status: 'Ready',
   })
 }
@@ -108,5 +107,69 @@ describe('track lock', () => {
 
     useEditor.getState().deleteSelected()
     expect(useEditor.getState().clips).toHaveLength(1)
+  })
+})
+
+describe('undo and playback', () => {
+  const editor = useEditor.getState
+  let clipId = ''
+
+  beforeEach(() => {
+    resetStore()
+    const asset = mediaAsset()
+    editor().addMedia(asset)
+    clipId = editor().placeMedia(asset.id, 'trk_v1', 0)!
+  })
+
+  const setBrightness = (brightness: number) =>
+    editor().updateClip(clipId, { effects: { ...editor().clips[0].effects, brightness } })
+
+  it('makes one slider drag one undo step', () => {
+    const steps = editor().past.length
+    for (let i = 1; i <= 80; i += 1) setBrightness(1 + i / 100)
+    expect(editor().past).toHaveLength(steps + 1)
+    editor().undo()
+    expect(editor().clips[0].effects.brightness).toBe(1)
+    editor().redo()
+    expect(editor().clips[0].effects.brightness).toBe(1.8)
+  })
+
+  it('starts a new undo step for a new drag and for another control', () => {
+    const steps = editor().past.length
+    setBrightness(1.2)
+    editor().endEdit()
+    setBrightness(1.4)
+    editor().updateClip(clipId, { volume: 0.5 })
+    expect(editor().past).toHaveLength(steps + 3)
+  })
+
+  it('keeps redo when nothing changes', () => {
+    setBrightness(1.2)
+    editor().undo()
+    setBrightness(1)
+    expect(editor().future).toHaveLength(1)
+  })
+
+  it('keeps track buttons and volume through undo, but undoes an added track', () => {
+    setBrightness(1.2)
+    editor().updateTrack('trk_v1', { muted: true, locked: true, volume: 0.3 })
+    editor().undo()
+    expect(editor().clips[0].effects.brightness).toBe(1)
+    expect(editor().tracks.find((track) => track.id === 'trk_v1')).toMatchObject({ muted: true, locked: true, volume: 0.3 })
+    editor().addTrack('audio')
+    editor().undo()
+    expect(editor().tracks).toHaveLength(defaultTracks().length)
+  })
+
+  it('plays from the beginning when the playhead is at the end', () => {
+    editor().seek(3)
+    editor().setPlaying(true)
+    expect([editor().playing, editor().playhead]).toEqual([true, 0])
+  })
+
+  it('does not play an empty timeline', () => {
+    editor().deleteSelected()
+    editor().setPlaying(true)
+    expect(editor().playing).toBe(false)
   })
 })

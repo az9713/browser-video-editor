@@ -6,12 +6,13 @@ interface Props {
   busy: boolean
   progress: number
   phase: string
+  error: string | null
   clipCount: number
   onClose: () => void
   onExport: (choice: ExportChoice) => Promise<void>
 }
 
-export function ExportDialog({ open, busy, progress, phase, clipCount, onClose, onExport }: Props) {
+export function ExportDialog({ open, busy, progress, phase, error, clipCount, onClose, onExport }: Props) {
   const [resolution, setResolution] = useState<ExportChoice['resolution']>('720p')
   const [fps, setFps] = useState<ExportChoice['fps']>(30)
   const empty = clipCount === 0
@@ -56,6 +57,11 @@ export function ExportDialog({ open, busy, progress, phase, clipCount, onClose, 
               {phase} {Math.round(progress * 100)}%
             </em>
           </div>
+        )}
+        {error && (
+          <p className="export-error" role="alert" data-testid="export-error">
+            Export failed. {error}
+          </p>
         )}
         <div className="row">
           <button type="button" onClick={onClose} disabled={busy}>

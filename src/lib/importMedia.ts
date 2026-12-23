@@ -1,23 +1,22 @@
-import type { MediaAsset } from '../types'
+import type { MediaAsset, MediaKind } from '../types'
 import { uid } from './ids'
 import { probeMediaFile } from './probeMedia'
 
-export async function filesToAssets(files: FileList | File[]): Promise<MediaAsset[]> {
+export async function blobToAsset(blob: Blob, name: string, kind: MediaKind): Promise<MediaAsset> {
+  const probed = await probeMediaFile(blob, kind)
+  return { id: uid('media'), name, kind, url: URL.createObjectURL(blob), blob, ...probed }
+}
+
+/** Reads each file on its own, so that one unreadable file does not reject the others. */
+export async function filesToAssets(files: FileList | File[]): Promise<{ assets: MediaAsset[]; failed: string[] }> {
   const assets: MediaAsset[] = []
+  const failed: string[] = []
   for (const file of Array.from(files)) {
-    const kind = file.type.startsWith('audio') ? 'audio' : 'video'
-    const probed = await probeMediaFile(file, kind)
-    assets.push({
-      id: uid('media'),
-      name: file.name,
-      kind: probed.kind,
-      url: URL.createObjectURL(file),
-      duration: probed.duration,
-      width: probed.width,
-      height: probed.height,
-      hasAudio: probed.hasAudio,
-      blob: file,
-    })
+    try {
+      assets.push(await blobToAsset(file, file.name, file.type.startsWith('audio') ? 'audio' : 'video'))
+    } catch {
+      failed.push(file.name)
+    }
   }
-  return assets
+  return { assets, failed }
 }

@@ -14,7 +14,6 @@ export class AudioEngine {
   private analyser: AnalyserNode | null = null
   private nodes = new Map<string, ClipNodes>()
   private meter = new Uint8Array(new ArrayBuffer(256))
-  masterLevel = 0
 
   async ensure(): Promise<AudioContext> {
     if (!this.ctx) {
@@ -26,10 +25,6 @@ export class AudioEngine {
       this.analyser.connect(this.ctx.destination)
     }
     if (this.ctx.state === 'suspended') await this.ctx.resume()
-    return this.ctx
-  }
-
-  get context(): AudioContext | null {
     return this.ctx
   }
 
@@ -45,8 +40,7 @@ export class AudioEngine {
       const centered = (value - 128) / 128
       sum += centered * centered
     }
-    this.masterLevel = Math.sqrt(sum / this.meter.length)
-    return this.masterLevel
+    return Math.sqrt(sum / this.meter.length)
   }
 
   async syncGraph(doc: ProjectDoc, pool: MediaPool): Promise<void> {
@@ -54,8 +48,6 @@ export class AudioEngine {
     const live = new Set<string>()
     for (const clip of doc.clips) {
       if (!clip.mediaId) continue
-      const media = doc.media.find((item) => item.id === clip.mediaId)
-      if (!media?.hasAudio) continue
       const element = pool.getAudio(clip)
       if (!element) continue
       live.add(clip.id)
@@ -91,8 +83,10 @@ export class AudioEngine {
     }
   }
 
-  async playFrom(doc: ProjectDoc, pool: MediaPool, time: number): Promise<void> {
+  async playFrom(doc: ProjectDoc, pool: MediaPool, time: number, isCurrent: () => boolean): Promise<void> {
     await this.syncGraph(doc, pool)
+    // The user can pause or seek while the audio context starts.
+    if (!isCurrent()) return
     pool.pauseAll()
     for (const clip of doc.clips) {
       if (!clip.mediaId || !clipAtTime(clip, time)) continue
@@ -114,29 +108,31 @@ export class AudioEngine {
     pool.pauseAll()
   }
 
+  /** Keeps the media at the timeline time. A new seek during a seek restarts the load, so it waits for the current one. */
   follow(doc: ProjectDoc, pool: MediaPool, time: number, playing: boolean): void {
     for (const clip of doc.clips) {
       if (!clip.mediaId) continue
       const active = clipAtTime(clip, time)
       const video = pool.getVideo(clip)
       const audio = pool.getAudio(clip)
-      const mediaTime = mediaTimeForClip(clip, Math.min(time, clip.start + clip.duration - 0.001))
+      const mediaTime = mediaTimeForClip(clip, time)
       if (video) {
         if (playing && active) {
           if (video.paused) void video.play().catch(() => undefined)
-          if (Math.abs(video.currentTime - mediaTime) > 0.12) video.currentTime = mediaTime
+          if (!video.seeking && Math.abs(video.currentTime - mediaTime) > 0.12) video.currentTime = mediaTime
         } else {
           video.pause()
-          if (Math.abs(video.currentTime - mediaTime) > 0.02) video.currentTime = Math.max(0, mediaTime)
+          // While paused, the preview renderer does the seeks. During playback, park the clip on the frame it shows next.
+          if (playing && !video.seeking && Math.abs(video.currentTime - mediaTime) > 0.02) video.currentTime = mediaTime
         }
       }
       if (audio) {
         if (playing && active) {
           if (audio.paused) void audio.play().catch(() => undefined)
-          if (Math.abs(audio.currentTime - mediaTime) > 0.12) audio.currentTime = mediaTime
+          if (!audio.seeking && Math.abs(audio.currentTime - mediaTime) > 0.12) audio.currentTime = mediaTime
         } else {
           audio.pause()
-          if (active && Math.abs(audio.currentTime - mediaTime) > 0.02) audio.currentTime = Math.max(0, mediaTime)
+          if (active && Math.abs(audio.currentTime - mediaTime) > 0.02) audio.currentTime = mediaTime
         }
       }
     }
@@ -149,19 +145,15 @@ export class AudioEngine {
   nodeCount(): number {
     return this.nodes.size
   }
-
-  clipGainValue(clipId: string): number {
-    return this.nodes.get(clipId)?.clipGain.gain.value ?? -1
-  }
 }
 
-export async function mixProjectAudio(doc: ProjectDoc, duration: number, sampleRate = 48000): Promise<AudioBuffer> {
+export async function mixProjectAudio(doc: ProjectDoc, duration: number, masterVolume: number): Promise<AudioBuffer> {
+  const sampleRate = 48000
   const length = Math.max(1, Math.ceil(duration * sampleRate))
   const offline = new OfflineAudioContext(2, length, sampleRate)
   const decoded = new Map<string, AudioBuffer>()
 
   for (const asset of doc.media) {
-    if (!asset.hasAudio) continue
     try {
       const copy = await asset.blob.arrayBuffer()
       decoded.set(asset.id, await offline.decodeAudioData(copy.slice(0)))
@@ -179,7 +171,7 @@ export async function mixProjectAudio(doc: ProjectDoc, duration: number, sampleR
     const source = offline.createBufferSource()
     source.buffer = buffer
     const gain = offline.createGain()
-    gain.gain.value = clip.volume * track.volume
+    gain.gain.value = clip.volume * track.volume * masterVolume
     source.connect(gain)
     gain.connect(offline.destination)
     const offset = Math.min(clip.inPoint, Math.max(0, buffer.duration - 0.01))

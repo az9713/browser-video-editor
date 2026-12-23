@@ -11,7 +11,6 @@ export interface MediaAsset {
   duration: number
   width: number
   height: number
-  hasAudio: boolean
   blob: Blob
 }
 
@@ -41,7 +40,8 @@ export interface ClipGrade {
   gain: number
   shadows: number
   highlights: number
-  preset: GradePreset
+  /** 'custom' after a manual change to a preset. */
+  preset: GradePreset | 'custom'
 }
 
 export interface TextStyle {
@@ -80,10 +80,6 @@ export interface ProjectDoc {
   media: MediaAsset[]
   tracks: Track[]
   clips: Clip[]
-}
-
-export interface HistoryEntry {
-  doc: ProjectDoc
 }
 
 export const DEFAULT_EFFECTS: ClipEffects = {

@@ -23,8 +23,12 @@ function ffmpegCorePlugin(): Plugin {
     createReadStream(file).pipe(res)
   }
 
+  let outDir = 'dist'
   return {
     name: 'ffmpeg-core-assets',
+    configResolved(config) {
+      outDir = config.build.outDir
+    },
     configureServer(server) {
       server.middlewares.use('/ffmpeg', (req, res, next) => {
         serve(req.url, res, next)
@@ -36,7 +40,7 @@ function ffmpegCorePlugin(): Plugin {
       })
     },
     closeBundle() {
-      const out = resolve('dist/ffmpeg')
+      const out = resolve(outDir, 'ffmpeg')
       mkdirSync(out, { recursive: true })
       for (const name of CORE_FILES) {
         cpSync(resolve(CORE_DIR, name), resolve(out, name))

@@ -2,7 +2,7 @@ import { useRef } from 'react'
 import { useEditor } from '../store'
 
 interface Props {
-  onImportFiles: (files: FileList | File[]) => Promise<void>
+  onImportFiles: (files: FileList | File[]) => Promise<unknown>
   onLoadSample: () => Promise<void>
   busy: boolean
 }

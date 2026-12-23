@@ -1,23 +1,30 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import { dragPointer } from '../lib/dragPointer'
 import { collectSnapPoints, isClipTrackLocked, snapTime } from '../lib/timeline'
 import { formatTimecode } from '../lib/time'
 import { useEditor } from '../store'
-import type { Clip, Track } from '../types'
+import type { Clip, MediaAsset, Track, TrackKind } from '../types'
 
 const LABEL_W = 132
 
-export function Timeline() {
+const TOGGLES: { field: 'muted' | 'solo' | 'hidden' | 'locked'; name: string; kinds: TrackKind[] }[] = [
+  { field: 'muted', name: 'mute', kinds: ['video', 'audio'] },
+  { field: 'solo', name: 'solo', kinds: ['video', 'audio'] },
+  { field: 'hidden', name: 'hide', kinds: ['video', 'text'] },
+  { field: 'locked', name: 'lock', kinds: ['video', 'audio', 'text'] },
+]
+
+export function Timeline({ onImportFiles }: { onImportFiles: (files: FileList) => Promise<MediaAsset[]> }) {
   const tracks = useEditor((s) => s.tracks)
   const clips = useEditor((s) => s.clips)
   const zoom = useEditor((s) => s.zoom)
   const playhead = useEditor((s) => s.playhead)
   const fps = useEditor((s) => s.fps)
-  const snap = useEditor((s) => s.snap)
   const selectedClipId = useEditor((s) => s.selectedClipId)
   const duration = Math.max(useEditor((s) => s.duration()), 8)
   const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? null
   const selectedLocked = isClipTrackLocked(tracks, selectedClip)
-  const setPlayhead = useEditor((s) => s.setPlayhead)
+  const seek = useEditor((s) => s.seek)
   const setZoom = useEditor((s) => s.setZoom)
   const selectClip = useEditor((s) => s.selectClip)
   const selectTrack = useEditor((s) => s.selectTrack)
@@ -48,10 +55,27 @@ export function Timeline() {
     return Math.max(0, (clientX - left) / zoom)
   }
 
-  const maybeSnap = (time: number, ignore?: string) => {
-    if (!snap) return time
-    return snapTime(time, collectSnapPoints(doc(), playhead, ignore), 8 / zoom)
+  const maybeSnap = (time: number, ignore?: string, duration = 0) =>
+    snapTime(time, collectSnapPoints(doc(), playhead, ignore), 8 / zoom, duration)
+
+  const dropFiles = async (files: FileList, trackId: string, time: number) => {
+    let start = maybeSnap(time)
+    for (const asset of await onImportFiles(files)) {
+      if (placeMedia(asset.id, trackId, start)) start += asset.duration
+    }
   }
+
+  useEffect(() => {
+    // React adds wheel listeners as passive, and a passive listener cannot stop the browser zoom.
+    const el = scroller.current
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      setZoom(useEditor.getState().zoom + (event.deltaY > 0 ? -8 : 8))
+    }
+    el?.addEventListener('wheel', onWheel, { passive: false })
+    return () => el?.removeEventListener('wheel', onWheel)
+  }, [setZoom])
 
   return (
     <section className="timeline" data-testid="timeline">
@@ -82,24 +106,11 @@ export function Timeline() {
         className="timeline-scroll"
         ref={scroller}
         data-testid="timeline-scroll"
-        onWheel={(event) => {
-          if (event.ctrlKey || event.metaKey) {
-            event.preventDefault()
-            setZoom(zoom + (event.deltaY > 0 ? -8 : 8))
-          }
-        }}
       >
         <div className="ruler" style={{ width: width + LABEL_W }} data-testid="timeline-ruler"
           onPointerDown={(event) => {
-            const time = timeFromClientX(event.clientX)
-            setPlayhead(time)
-            const move = (ev: PointerEvent) => setPlayhead(timeFromClientX(ev.clientX))
-            const up = () => {
-              window.removeEventListener('pointermove', move)
-              window.removeEventListener('pointerup', up)
-            }
-            window.addEventListener('pointermove', move)
-            window.addEventListener('pointerup', up)
+            seek(timeFromClientX(event.clientX))
+            dragPointer((ev) => seek(timeFromClientX(ev.clientX)))
           }}
         >
           <div className="label-spacer" />
@@ -125,6 +136,7 @@ export function Timeline() {
             onSelectClip={selectClip}
             onToggle={(patch) => updateTrack(track.id, patch)}
             onDropMedia={(mediaId, start) => placeMedia(mediaId, track.id, maybeSnap(start))}
+            onDropFiles={(files, start) => void dropFiles(files, track.id, start)}
             timeFromClientX={timeFromClientX}
             maybeSnap={maybeSnap}
             moveClipTo={moveClipTo}
@@ -147,6 +159,7 @@ function TrackRow({
   onSelectClip,
   onToggle,
   onDropMedia,
+  onDropFiles,
   timeFromClientX,
   maybeSnap,
   moveClipTo,
@@ -162,8 +175,9 @@ function TrackRow({
   onSelectClip: (id: string) => void
   onToggle: (patch: Partial<Track>) => void
   onDropMedia: (mediaId: string, start: number) => void
+  onDropFiles: (files: FileList, start: number) => void
   timeFromClientX: (x: number) => number
-  maybeSnap: (time: number, ignore?: string) => number
+  maybeSnap: (time: number, ignore?: string, duration?: number) => number
   moveClipTo: (id: string, start: number, trackId: string, record?: boolean) => void
   trimClip: (id: string, edge: 'start' | 'end', time: number, record?: boolean) => void
 }) {
@@ -172,10 +186,19 @@ function TrackRow({
       <div className="track-label" onClick={onSelectTrack}>
         <strong>{track.name}</strong>
         <div className="track-toggles">
-          <button type="button" data-testid={`mute-${track.name}`} className={track.muted ? 'on' : ''} onClick={() => onToggle({ muted: !track.muted })}>M</button>
-          <button type="button" data-testid={`solo-${track.name}`} className={track.solo ? 'on' : ''} onClick={() => onToggle({ solo: !track.solo })}>S</button>
-          <button type="button" data-testid={`hide-${track.name}`} className={track.hidden ? 'on' : ''} onClick={() => onToggle({ hidden: !track.hidden })}>H</button>
-          <button type="button" data-testid={`lock-${track.name}`} className={track.locked ? 'on' : ''} onClick={() => onToggle({ locked: !track.locked })}>L</button>
+          {TOGGLES.filter((toggle) => toggle.kinds.includes(track.kind)).map(({ field, name }) => (
+            <button
+              key={field}
+              type="button"
+              title={`${name[0].toUpperCase()}${name.slice(1)} ${track.name}`}
+              aria-pressed={track[field]}
+              data-testid={`${name}-${track.name}`}
+              className={track[field] ? 'on' : ''}
+              onClick={() => onToggle({ [field]: !track[field] })}
+            >
+              {name[0].toUpperCase()}
+            </button>
+          ))}
         </div>
       </div>
       <div
@@ -187,7 +210,9 @@ function TrackRow({
         onDrop={(event) => {
           event.preventDefault()
           const mediaId = event.dataTransfer.getData('application/x-cutroom-media')
-          if (mediaId) onDropMedia(mediaId, timeFromClientX(event.clientX))
+          const time = timeFromClientX(event.clientX)
+          if (mediaId) onDropMedia(mediaId, time)
+          else if (event.dataTransfer.files.length > 0) onDropFiles(event.dataTransfer.files, time)
         }}
       >
         <i className="playhead" style={{ left: playhead * zoom }} />
@@ -199,7 +224,6 @@ function TrackRow({
             selected={clip.id === selectedClipId}
             locked={track.locked}
             onSelect={() => onSelectClip(clip.id)}
-            timeFromClientX={timeFromClientX}
             maybeSnap={maybeSnap}
             moveClipTo={moveClipTo}
             trimClip={trimClip}
@@ -217,7 +241,6 @@ function ClipBlock({
   selected,
   locked,
   onSelect,
-  timeFromClientX,
   maybeSnap,
   moveClipTo,
   trimClip,
@@ -228,77 +251,51 @@ function ClipBlock({
   selected: boolean
   locked: boolean
   onSelect: () => void
-  timeFromClientX: (x: number) => number
-  maybeSnap: (time: number, ignore?: string) => number
+  maybeSnap: (time: number, ignore?: string, duration?: number) => number
   moveClipTo: (id: string, start: number, trackId: string, record?: boolean) => void
   trimClip: (id: string, edge: 'start' | 'end', time: number, record?: boolean) => void
   trackId: string
 }) {
+  /** Selects the clip. Runs `onDrag` only after the pointer moves, as one undo step, so a click changes nothing. */
+  const startDrag = (event: React.PointerEvent, onDrag: (dt: number, trackId: string) => void) => {
+    if (locked) return
+    event.stopPropagation()
+    onSelect()
+    let moved = false
+    dragPointer(
+      (ev) => {
+        if (!moved && Math.hypot(ev.clientX - event.clientX, ev.clientY - event.clientY) < 3) return
+        if (!moved) useEditor.getState().snapshot()
+        moved = true
+        onDrag((ev.clientX - event.clientX) / zoom, trackId)
+      },
+      (ev) => {
+        if (!moved) return
+        const lane = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('[data-track-id]')
+        onDrag((ev.clientX - event.clientX) / zoom, lane?.dataset.trackId ?? trackId)
+      },
+    )
+  }
+  const trim = (edge: 'start' | 'end') => (event: React.PointerEvent) => {
+    const origin = edge === 'start' ? clip.start : clip.start + clip.duration
+    startDrag(event, (dt) => trimClip(clip.id, edge, maybeSnap(origin + dt, clip.id), false))
+  }
+
   return (
     <div
       className={`clip ${selected ? 'selected' : ''} ${clip.text ? 'text' : ''} ${locked ? 'locked' : ''}`}
       data-testid={`clip-${clip.id}`}
       data-clip-name={clip.name}
       style={{ left: clip.start * zoom, width: Math.max(8, clip.duration * zoom) }}
-        onPointerDown={(event) => {
-        if (locked) return
-        event.stopPropagation()
-        onSelect()
-        useEditor.getState().snapshot()
-        const originX = event.clientX
-        const originStart = clip.start
-        const move = (ev: PointerEvent) => {
-          const dt = (ev.clientX - originX) / zoom
-          moveClipTo(clip.id, maybeSnap(originStart + dt, clip.id), trackId, false)
-        }
-        const up = (ev: PointerEvent) => {
-          const lane = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track-id]') as HTMLElement | null
-          const nextTrack = lane?.dataset.trackId ?? trackId
-          const dt = (ev.clientX - originX) / zoom
-          moveClipTo(clip.id, maybeSnap(originStart + dt, clip.id), nextTrack, false)
-          window.removeEventListener('pointermove', move)
-          window.removeEventListener('pointerup', up)
-        }
-        window.addEventListener('pointermove', move)
-        window.addEventListener('pointerup', up)
+      onPointerDown={(event) => {
+        const { id, start, duration } = clip
+        startDrag(event, (dt, track) => moveClipTo(id, maybeSnap(start + dt, id, duration), track, false))
       }}
     >
-      <button
-        type="button"
-        className="handle left"
-        data-testid={`trim-start-${clip.id}`}
-        onPointerDown={(event) => {
-          if (locked) return
-          event.stopPropagation()
-          useEditor.getState().snapshot()
-          const move = (ev: PointerEvent) => trimClip(clip.id, 'start', maybeSnap(timeFromClientX(ev.clientX), clip.id), false)
-          const up = () => {
-            window.removeEventListener('pointermove', move)
-            window.removeEventListener('pointerup', up)
-          }
-          window.addEventListener('pointermove', move)
-          window.addEventListener('pointerup', up)
-        }}
-      />
+      <button type="button" className="handle left" data-testid={`trim-start-${clip.id}`} onPointerDown={trim('start')} />
       <span>{clip.text?.text ?? clip.name}</span>
       {clip.transitionOut && <em className="xfade">{clip.transitionOut.type}</em>}
-      <button
-        type="button"
-        className="handle right"
-        data-testid={`trim-end-${clip.id}`}
-        onPointerDown={(event) => {
-          if (locked) return
-          event.stopPropagation()
-          useEditor.getState().snapshot()
-          const move = (ev: PointerEvent) => trimClip(clip.id, 'end', maybeSnap(timeFromClientX(ev.clientX), clip.id), false)
-          const up = () => {
-            window.removeEventListener('pointermove', move)
-            window.removeEventListener('pointerup', up)
-          }
-          window.addEventListener('pointermove', move)
-          window.addEventListener('pointerup', up)
-        }}
-      />
+      <button type="button" className="handle right" data-testid={`trim-end-${clip.id}`} onPointerDown={trim('end')} />
     </div>
   )
 }

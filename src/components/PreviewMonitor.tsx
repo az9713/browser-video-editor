@@ -12,7 +12,7 @@ export function PreviewMonitor({ canvasRef, masterLevel }: Props) {
   const playing = useEditor((s) => s.playing)
   const fps = useEditor((s) => s.fps)
   const duration = useEditor((s) => s.duration())
-  const setPlayhead = useEditor((s) => s.setPlayhead)
+  const seek = useEditor((s) => s.seek)
   const setPlaying = useEditor((s) => s.setPlaying)
   const frame = 1 / fps
 
@@ -28,10 +28,10 @@ export function PreviewMonitor({ canvasRef, masterLevel }: Props) {
         <canvas ref={canvasRef} data-testid="preview-canvas" width={960} height={540} />
       </div>
       <div className="transport">
-        <button type="button" data-testid="jump-start" onClick={() => setPlayhead(0)}>
+        <button type="button" data-testid="jump-start" onClick={() => seek(0)}>
           |◀
         </button>
-        <button type="button" data-testid="step-back" onClick={() => setPlayhead(Math.max(0, playhead - frame))}>
+        <button type="button" data-testid="step-back" onClick={() => seek(Math.max(0, playhead - frame))}>
           ◀︎
         </button>
         <button
@@ -42,10 +42,10 @@ export function PreviewMonitor({ canvasRef, masterLevel }: Props) {
         >
           {playing ? 'Pause' : 'Play'}
         </button>
-        <button type="button" data-testid="step-forward" onClick={() => setPlayhead(playhead + frame)}>
+        <button type="button" data-testid="step-forward" onClick={() => seek(playhead + frame)}>
           ▶︎
         </button>
-        <button type="button" data-testid="jump-end" onClick={() => setPlayhead(duration)}>
+        <button type="button" data-testid="jump-end" onClick={() => seek(duration)}>
           ▶|
         </button>
         <div className="meter" data-testid="master-meter" title="Master level">

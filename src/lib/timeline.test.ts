@@ -5,11 +5,14 @@ import {
   collectSnapPoints,
   createTextClip,
   defaultTracks,
+  findTransitionPair,
   isClipTrackLocked,
   isTrackLocked,
+  mediaTimeForClip,
   projectDuration,
   snapTime,
   splitClip,
+  trackAudible,
   trimClipEnd,
   trimClipStart,
 } from './timeline'
@@ -57,7 +60,7 @@ describe('timeline math', () => {
 
   it('trims in and out points against media duration', () => {
     const source = clip({ id: 'a', start: 1, duration: 3, inPoint: 0.5 })
-    const trimmedStart = trimClipStart(source, 1.5, 5)
+    const trimmedStart = trimClipStart(source, 1.5)
     expect(trimmedStart.start).toBe(1.5)
     expect(trimmedStart.inPoint).toBe(1)
     expect(trimmedStart.duration).toBe(2.5)
@@ -87,5 +90,40 @@ describe('timeline math', () => {
     expect(isTrackLocked(tracks, 'trk_v2')).toBe(false)
     expect(isClipTrackLocked(tracks, clip({ id: 'a', start: 0, duration: 1, trackId: 'trk_v1' }))).toBe(true)
     expect(isClipTrackLocked(tracks, clip({ id: 'b', start: 0, duration: 1, trackId: 'trk_v2' }))).toBe(false)
+  })
+
+  it('snaps the end of a clip as well as its start', () => {
+    expect(snapTime(1.95, [0, 5], 0.1, 3)).toBeCloseTo(2)
+    expect(snapTime(0.04, [0, 5], 0.1, 3)).toBeCloseTo(0)
+    expect(snapTime(1.5, [0, 5], 0.1, 3)).toBe(1.5)
+  })
+
+  it('does not extend media before its first source frame', () => {
+    const full = trimClipStart(clip({ id: 'a', start: 3, duration: 3 }), 1)
+    expect([full.start, full.duration, full.inPoint]).toEqual([3, 3, 0])
+    const trimmed = trimClipStart(clip({ id: 'a', start: 3, duration: 2, inPoint: 1 }), 0)
+    expect([trimmed.start, trimmed.duration, trimmed.inPoint]).toEqual([2, 3, 0])
+  })
+
+  it('extends a text clip to the left without a limit', () => {
+    const text = trimClipStart(createTextClip('trk_t1', 3, 2), 0)
+    expect([text.start, text.duration]).toEqual([0, 5])
+  })
+
+  it('holds the first and last source time outside the clip', () => {
+    const source = clip({ id: 'a', start: 2, duration: 3, inPoint: 1 })
+    expect([1, 2, 3, 9].map((time) => mediaTimeForClip(source, time))).toEqual([1, 1, 2, 4])
+  })
+
+  it('pairs a transition with a clip that touches or overlaps, and not with a clip after a gap', () => {
+    const a = clip({ id: 'a', start: 0, duration: 3, transitionOut: { type: 'crossfade', duration: 0.5 } })
+    const pairAt = (start: number) =>
+      findTransitionPair({ media: [], tracks: [], clips: [clip({ id: 'b', start, duration: 3 }), a] }, a)?.id
+    expect([2, 2.8, 3, 3.5].map(pairAt)).toEqual(['b', 'b', 'b', undefined])
+  })
+
+  it('does not silence audio when a text track is solo', () => {
+    const tracks = defaultTracks().map((track) => (track.id === 'trk_t1' ? { ...track, solo: true } : track))
+    expect(trackAudible(tracks.find((track) => track.id === 'trk_a1')!, tracks)).toBe(true)
   })
 })

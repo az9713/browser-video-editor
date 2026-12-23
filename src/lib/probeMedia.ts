@@ -4,57 +4,55 @@ export interface ProbedMedia {
   duration: number
   width: number
   height: number
-  hasAudio: boolean
-  kind: MediaKind
 }
 
-export function probeMediaFile(file: Blob, kindHint?: MediaKind): Promise<ProbedMedia> {
-  const url = URL.createObjectURL(file)
-  const kind: MediaKind = kindHint ?? (file.type.startsWith('audio') ? 'audio' : 'video')
-  if (kind === 'audio') {
-    return new Promise((resolve, reject) => {
-      const audio = document.createElement('audio')
-      audio.preload = 'metadata'
-      audio.src = url
-      audio.onloadedmetadata = () => {
-        resolve({
-          duration: Number.isFinite(audio.duration) ? audio.duration : 0,
-          width: 0,
-          height: 0,
-          hasAudio: true,
-          kind: 'audio',
-        })
-        URL.revokeObjectURL(url)
-      }
-      audio.onerror = () => {
-        URL.revokeObjectURL(url)
-        reject(new Error('Could not read audio file'))
-      }
-    })
-  }
+function waitUntil(el: HTMLMediaElement, events: string[], ready: () => boolean, failure: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const video = document.createElement('video')
-    video.preload = 'metadata'
-    video.muted = true
-    video.src = url
-    video.onloadedmetadata = () => {
-      const hasAudio = Boolean(
-        (video as HTMLVideoElement & { mozHasAudio?: boolean; webkitAudioDecodedByteCount?: number }).mozHasAudio ||
-          (video as HTMLVideoElement & { audioTracks?: { length: number } }).audioTracks?.length ||
-          true,
-      )
-      resolve({
-        duration: Number.isFinite(video.duration) ? video.duration : 0,
-        width: video.videoWidth,
-        height: video.videoHeight,
-        hasAudio,
-        kind: 'video',
-      })
-      URL.revokeObjectURL(url)
+    const finish = (ok: boolean) => {
+      window.clearTimeout(timer)
+      for (const event of events) el.removeEventListener(event, check)
+      el.removeEventListener('error', fail)
+      if (ok) resolve()
+      else reject(new Error(failure))
     }
-    video.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('Could not read video file'))
+    const check = () => {
+      if (ready()) finish(true)
     }
+    const fail = () => finish(false)
+    const timer = window.setTimeout(fail, 15_000)
+    for (const event of events) el.addEventListener(event, check)
+    el.addEventListener('error', fail)
   })
+}
+
+export async function probeMediaFile(file: Blob, kind: MediaKind): Promise<ProbedMedia> {
+  const url = URL.createObjectURL(file)
+  const el = document.createElement(kind)
+  try {
+    el.preload = 'metadata'
+    el.muted = true
+    const loaded = waitUntil(el, ['loadedmetadata'], () => true, `Could not read ${kind} file`)
+    el.src = url
+    await loaded
+    if (!Number.isFinite(el.duration)) {
+      // Files from MediaRecorder have no duration. A seek far past the end makes the browser scan for it.
+      const scanned = waitUntil(
+        el,
+        ['durationchange', 'timeupdate'],
+        () => Number.isFinite(el.duration),
+        'Could not find the duration',
+      )
+      el.currentTime = 1e7
+      await scanned
+    }
+    if (!(el.duration > 0)) throw new Error('The file has no duration')
+    return {
+      duration: el.duration,
+      width: el instanceof HTMLVideoElement ? el.videoWidth : 0,
+      height: el instanceof HTMLVideoElement ? el.videoHeight : 0,
+    }
+  } finally {
+    el.removeAttribute('src')
+    URL.revokeObjectURL(url)
+  }
 }

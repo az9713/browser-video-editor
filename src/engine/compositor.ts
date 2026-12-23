@@ -1,7 +1,6 @@
 import { applyColorPipeline } from '../lib/color'
 import {
   clipAtTime,
-  clipEnd,
   clipsOnTrack,
   findTransitionPair,
   mediaTimeForClip,
@@ -9,13 +8,20 @@ import {
 } from '../lib/timeline'
 import type { Clip, ProjectDoc, Track } from '../types'
 import type { MediaPool } from './mediaPool'
-import { seekMedia, waitForMedia } from './mediaPool'
+import { seekMedia, waitForMedia, waitForSeek } from './mediaPool'
 
 export interface RenderOptions {
   width: number
   height: number
-  seek?: boolean
+  /** 'live' draws the frame that plays now. 'preview' and 'exact' seek first; 'exact' fails if a frame does not load. */
+  seek: 'live' | 'preview' | 'exact'
 }
+
+/**
+ * A seek to the exact start of a frame can land on the previous frame, because the browser rounds times to
+ * microseconds. 1 ms later is inside the correct frame at any usual frame rate.
+ */
+const FRAME_EDGE = 0.001
 
 function videoTracksBottomUp(tracks: Track[]): Track[] {
   return tracks.filter((track) => track.kind === 'video').slice().reverse()
@@ -25,13 +31,17 @@ function textTracks(tracks: Track[]): Track[] {
   return tracks.filter((track) => track.kind === 'text')
 }
 
-async function prepareVideo(pool: MediaPool, clip: Clip, time: number, seek: boolean): Promise<HTMLVideoElement | null> {
+async function prepareVideo(
+  pool: MediaPool,
+  clip: Clip,
+  time: number,
+  seek: RenderOptions['seek'],
+): Promise<HTMLVideoElement | null> {
   const video = pool.getVideo(clip)
   if (!video) return null
-  await waitForMedia(video)
-  if (seek) {
-    await seekMedia(video, mediaTimeForClip(clip, time))
-  }
+  await waitForMedia(video, seek === 'exact')
+  if (seek === 'live') await waitForSeek(video)
+  else await seekMedia(video, mediaTimeForClip(clip, time) + FRAME_EDGE, seek === 'exact')
   return video
 }
 
@@ -100,15 +110,12 @@ function blendTransition(
 ): void {
   const p = Math.min(1, Math.max(0, progress))
   if (type === 'dip-to-black') {
-    if (p < 0.5) {
-      ctx.globalAlpha = 1 - p * 2
-      ctx.drawImage(from, 0, 0)
-      ctx.globalAlpha = 1
-    } else if (to) {
-      ctx.globalAlpha = (p - 0.5) * 2
-      ctx.drawImage(to, 0, 0)
-      ctx.globalAlpha = 1
-    }
+    const layer = p < 0.5 ? from : to
+    if (layer) ctx.drawImage(layer, 0, 0)
+    ctx.globalAlpha = 1 - Math.abs(p * 2 - 1)
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, width, height)
+    ctx.globalAlpha = 1
     return
   }
   if (type === 'slide') {
@@ -117,21 +124,22 @@ function blendTransition(
     return
   }
   if (type === 'wipe') {
+    if (to) ctx.drawImage(to, 0, 0)
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(width * p, 0, width * (1 - p), height)
+    ctx.clip()
     ctx.drawImage(from, 0, 0)
-    if (to) {
-      ctx.save()
-      ctx.beginPath()
-      ctx.rect(0, 0, width * p, height)
-      ctx.clip()
-      ctx.drawImage(to, 0, 0)
-      ctx.restore()
-    }
+    ctx.restore()
     return
   }
-  ctx.globalAlpha = 1 - p
+  // Crossfade: the incoming clip fades in over the full outgoing clip, so the tracks below never show through.
+  ctx.globalAlpha = to ? 1 : 1 - p
   ctx.drawImage(from, 0, 0)
-  ctx.globalAlpha = p
-  if (to) ctx.drawImage(to, 0, 0)
+  if (to) {
+    ctx.globalAlpha = p
+    ctx.drawImage(to, 0, 0)
+  }
   ctx.globalAlpha = 1
 }
 
@@ -141,7 +149,7 @@ async function renderClipLayer(
   time: number,
   width: number,
   height: number,
-  seek: boolean,
+  seek: RenderOptions['seek'],
 ): Promise<HTMLCanvasElement | null> {
   const video = await prepareVideo(pool, clip, time, seek)
   if (!video) return null
@@ -157,9 +165,16 @@ async function renderClipLayer(
   return layer
 }
 
-function inOutgoingTransition(clip: Clip, time: number): boolean {
-  const window = transitionWindow(clip)
-  return Boolean(window && time >= window.start && time < window.end)
+/** Clips that overlap the previous clip but must wait for its transition to start. */
+function clipsWaitingForTransition(doc: ProjectDoc, clips: Clip[], time: number): Set<string> {
+  const waiting = new Set<string>()
+  for (const clip of clips) {
+    const window = transitionWindow(clip)
+    if (!window || !clipAtTime(clip, time) || time >= window.start) continue
+    const next = findTransitionPair(doc, clip)
+    if (next) waiting.add(next.id)
+  }
+  return waiting
 }
 
 export async function renderTimelineFrame(
@@ -169,7 +184,7 @@ export async function renderTimelineFrame(
   time: number,
   options: RenderOptions,
 ): Promise<void> {
-  const { width, height, seek = false } = options
+  const { width, height, seek } = options
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
   const ctx = canvas.getContext('2d')
@@ -180,30 +195,23 @@ export async function renderTimelineFrame(
   for (const track of videoTracksBottomUp(doc.tracks)) {
     if (track.hidden) continue
     const clips = clipsOnTrack(doc, track.id)
-    const drawn = new Set<string>()
+    const done = clipsWaitingForTransition(doc, clips, time)
 
     for (const clip of clips) {
-      if (drawn.has(clip.id)) continue
-      const window = transitionWindow(clip)
-      if (window && time >= window.start && time < window.end) {
-        const next = findTransitionPair(doc, clip)
-        const from = await renderClipLayer(pool, clip, Math.min(time, clipEnd(clip) - 0.001), width, height, seek)
-        const to = next
-          ? await renderClipLayer(pool, next, Math.max(time, next.start), width, height, seek)
-          : null
-        if (from) {
-          const progress = (time - window.start) / Math.max(0.001, window.end - window.start)
-          blendTransition(ctx, from, to, clip.transitionOut!.type, progress, width, height)
-          drawn.add(clip.id)
-          if (next) drawn.add(next.id)
-        }
-        continue
-      }
-      if (!clipAtTime(clip, time) || drawn.has(clip.id)) continue
-      if (inOutgoingTransition(clip, time)) continue
+      if (done.has(clip.id) || !clipAtTime(clip, time)) continue
       const layer = await renderClipLayer(pool, clip, time, width, height, seek)
-      if (layer) ctx.drawImage(layer, 0, 0)
-      drawn.add(clip.id)
+      if (!layer) continue
+      const window = transitionWindow(clip)
+      if (window && time >= window.start) {
+        const next = findTransitionPair(doc, clip)
+        // Before its start, the incoming clip holds its first frame.
+        const to = next ? await renderClipLayer(pool, next, time, width, height, seek) : null
+        const progress = (time - window.start) / Math.max(0.001, window.end - window.start)
+        blendTransition(ctx, layer, to, clip.transitionOut!.type, progress, width, height)
+        if (next) done.add(next.id)
+      } else {
+        ctx.drawImage(layer, 0, 0)
+      }
     }
   }
 
