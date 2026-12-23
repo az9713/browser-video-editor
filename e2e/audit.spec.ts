@@ -100,6 +100,32 @@ test('a crossfade keeps the brightness of equal clips, and a dip to black reache
   await expectSteady()
 })
 
+test('fast scrubbing shows no blank picture', async ({ page }) => {
+  await start(page, [GRAY, 0])
+  const brightness = () => page.evaluate(() => window.__CUTROOM__!.previewStats().mean)
+  await expect.poll(brightness).toBeGreaterThan(170) // The first frame is loaded.
+  await page.evaluate(() => {
+    const samples: number[] = []
+    Object.assign(window, { samples })
+    const sample = () => {
+      samples.push(window.__CUTROOM__!.previewStats().mean)
+      requestAnimationFrame(sample)
+    }
+    sample()
+  })
+  const ruler = (await page.getByTestId('timeline-ruler').boundingBox())!
+  await page.mouse.move(ruler.x + LABEL_WIDTH + 8, ruler.y + 10)
+  await page.mouse.down()
+  for (let i = 0; i < 100; i += 1) {
+    await page.mouse.move(ruler.x + LABEL_WIDTH + 8 + ((i * 37) % 220), ruler.y + 10)
+    await page.waitForTimeout(12)
+  }
+  await page.mouse.up()
+  const samples = await page.evaluate(() => (window as unknown as { samples: number[] }).samples)
+  expect(samples.length).toBeGreaterThan(20)
+  expect(samples.filter((mean) => mean < 170)).toEqual([])
+})
+
 test('undo and redo survive clicks, slider drags, and track buttons', async ({ page }) => {
   await start(page, [FRAMES, 1])
   const clip = clipAt(page, 0)
